@@ -34,7 +34,7 @@ def get_or_create_session(session_id: Optional[str] = None) -> tuple[str, Workpl
         apply_model_router(harness)
         return session_id, harness
     
-    new_id = session_id or f"session_{uuid.uuid4().hex[:8]}"
+    new_id = session_id or f"session_{uuid.uuid4().hex}"
     harness = WorkplaceInsightHarness(
         llm_func=runtime_model_router.generate_text,
         vlm_func=runtime_model_router.generate_vision,
@@ -257,11 +257,11 @@ async def list_sessions() -> Dict[str, Any]:
         seen.add(sid)
     memory_root = WorkplaceMemoryEngine.default_memory_root()
     if memory_root.exists():
-        for session_dir in sorted(item for item in memory_root.iterdir() if item.is_dir()):
-            if session_dir.name in seen:
+        for sid, session_dir in WorkplaceMemoryEngine.disk_sessions(memory_root).items():
+            if sid in seen:
                 continue
             sessions_info.append({
-                "session_id": session_dir.name,
+                "session_id": sid,
                 "stats": {},
                 "source": "disk",
                 "memory_package_dir": str(session_dir),

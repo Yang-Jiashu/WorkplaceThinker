@@ -330,7 +330,8 @@ class WorkplaceInsightHarnessTest(unittest.IsolatedAsyncioTestCase):
                 }
             )
 
-            session_dir = Path(temp_dir) / "portable_session"
+            session_dir = engine.session_dir
+            self.assertEqual(Path(temp_dir), session_dir.parent)
             self.assertTrue((session_dir / "manifest.json").exists())
             self.assertTrue((session_dir / "memory.json").exists())
             self.assertTrue((session_dir / "org_structure.json").exists())

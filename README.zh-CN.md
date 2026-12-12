@@ -394,6 +394,16 @@ GET    /api/v1/conversation/suggest/{session_id}
 GET    /api/v1/conversation/summary/{session_id}
 ```
 
+### 会话目录与旧数据
+
+界面和 API 继续使用原始会话 ID。默认目录为
+`data/workplace_memory/_sid-<会话 ID 的 SHA-256>/`，对完整 ID 的 UTF-8 字节计算摘要，
+保留大小写和标点差异。目录摘要用于避免重名，JSON 仍包含原始 ID 与敏感数据。
+
+首次读取旧目录时，`memory.json` 和已有的 `manifest.json` 中的会话 ID 必须与当前 ID 完全一致。
+下次保存会写入新目录并保留旧文件。旧版的 `default_session` 等目录可能已经混入多个会话的内容，
+即使 ID 一致也无法自动分离。请先备份并核对，再手动导入确认归属的记录。
+
 ### Schema 迁移
 
 记忆导出和组织架构记录都会带 `schema_version`。导入旧版本数据时，
