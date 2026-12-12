@@ -10,11 +10,13 @@ WorkplaceThinker Memory Engine - 集成 DocThinker 的 Agentic Memory System
 
 from __future__ import annotations
 
-import json
 import copy
-import time
+import hashlib
+import json
 import os
 import re
+import time
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -116,7 +118,7 @@ class WorkplaceMemoryEngine:
         memory_root: Optional[str] = None,
         load_existing: bool = True,
     ):
-        self.session_id = session_id or f"workplace_{int(time.time())}"
+        self.session_id = session_id or f"workplace_{uuid.uuid4().hex}"
         self.use_docthinker = use_docthinker_core and HAS_DOCTHINKER_MEMORY
         self.memory_root = Path(memory_root) if memory_root else self.default_memory_root()
         self.session_dir = self.memory_root / self._safe_session_id(self.session_id)
@@ -153,29 +155,81 @@ class WorkplaceMemoryEngine:
         if self.use_docthinker:
             self._init_docthinker_memory()
 
-    def _safe_session_id(self, session_id: str) -> str:
-        """Keep user-visible session folders portable and path-safe."""
-        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(session_id or "").strip())
+    @staticmethod
+    def _safe_session_id(session_id: str) -> str:
+        # Legacy names could never start with "_". Hash the *original* ID so
+        # punctuation, case, and non-ASCII characters remain significant.
+        return "_sid-" + hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _legacy_folder_name(session_id: str) -> str:
+        safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", session_id.strip())
         return safe.strip("._") or "default_session"
+
+    @staticmethod
+    def _read_package_id(path: Path) -> Optional[str]:
+        if path.is_symlink():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        sid = data.get("session_id") if isinstance(data, dict) else None
+        return sid if isinstance(sid, str) and sid else None
+
+    @classmethod
+    def disk_sessions(cls, root: Path) -> Dict[str, Path]:
+        """Resolve IDs from package metadata, preferring current over legacy copies."""
+        sessions = {}
+        for folder in sorted(root.iterdir()):
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            manifest = folder / "manifest.json"
+            memory = folder / "memory.json"
+            if memory.is_symlink() or not memory.is_file():
+                continue
+            sid = cls._read_package_id(manifest if manifest.exists() else memory)
+            if not sid:
+                continue
+            if folder.name == cls._safe_session_id(sid):
+                sessions[sid] = folder
+            elif folder.name == cls._legacy_folder_name(sid) and (
+                not manifest.exists() or cls._read_package_id(memory) == sid
+            ):
+                sessions.setdefault(sid, folder)
+        return sessions
 
     def _init_memory_folder(self, *, load_existing: bool) -> None:
         """Create and optionally hydrate the fixed portable memory folder."""
+        if self.session_dir.is_symlink():
+            raise ValueError("Session directory must not be a symlink")
         self.session_dir.mkdir(parents=True, exist_ok=True)
         if load_existing:
             self.load_from_memory_folder()
 
     def load_from_memory_folder(self) -> bool:
-        """Load this session from its fixed on-disk memory folder if present."""
-        memory_file = self.session_dir / "memory.json"
-        if not memory_file.exists():
+        """Read only this ID's export. Never rewrite a shared legacy folder."""
+        folder = self.session_dir
+        if not (folder / "memory.json").exists() and not (folder / "manifest.json").exists():
+            legacy = self._legacy_folder_name(self.session_id)
+            if len(legacy) > 255:
+                return False
+            folder = self.memory_root / legacy
+        memory_file = folder / "memory.json"
+        manifest = folder / "manifest.json"
+        if folder.is_symlink() or memory_file.is_symlink() or not memory_file.is_file():
+            return False
+        if manifest.exists() and self._read_package_id(manifest) != self.session_id:
             return False
         try:
             data = json.loads(memory_file.read_text(encoding="utf-8"))
+            if not isinstance(data, dict) or data.get("session_id") != self.session_id:
+                return False
             self._loading_from_disk = True
             self.import_memory(data)
             return True
         except Exception as exc:
-            print(f"[WorkplaceThinker] Failed to load memory folder {self.session_dir}: {exc}")
+            print(f"[WorkplaceThinker] Failed to load memory folder {folder}: {exc}")
             return False
         finally:
             self._loading_from_disk = False

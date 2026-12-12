@@ -441,8 +441,19 @@ For end users, memory is folder-based from the start. Each session is persisted
 under a fixed portable folder:
 
 ```text
-data/workplace_memory/<session_id>/
+data/workplace_memory/_sid-<sha256-of-session-id>/
 ```
+
+Keep using the original session ID in the UI and API. The folder key hashes
+the exact UTF-8 ID, including case and punctuation. This prevents filename
+collisions. The JSON files still contain the original ID and sensitive data.
+
+On first use, the engine can read an old folder only when `memory.json` and
+any existing manifest identify the requested session. The next save writes
+to the new folder and leaves the original intact. Check legacy exports before
+reuse, especially `default_session`. Older versions may have mixed multiple
+sessions there, and an ID match cannot separate already mixed records. Back up
+and review those files before manually importing the verified records.
 
 `data/` is ignored by git, so local workplace memory is not committed by
 default. Set `WORKPLACE_THINKER_MEMORY_ROOT` to place these folders somewhere
@@ -451,7 +462,7 @@ into the browser UI, or send its files to `POST /api/v1/memory/migrate` as
 `migration_package_files`. The folder contains:
 
 ```text
-data/workplace_memory/<session_id>/
+data/workplace_memory/_sid-<sha256-of-session-id>/
   manifest.json
   memory.json
   org_structure.json
