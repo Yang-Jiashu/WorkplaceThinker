@@ -58,6 +58,39 @@ class SessionStorageTest(unittest.TestCase):
         self.assertFalse(self.engine("项目甲").get_org_structure()["people"])
         self.assertEqual((legacy / "memory.json").read_bytes(), original)
 
+    def test_interrupted_first_save_keeps_verified_legacy_export_readable(self):
+        legacy = self.root / "default_session"
+        self.save("项目甲").rename(legacy)
+        owner = self.engine("项目甲")
+        replace = Path.replace
+
+        def fail_before_commit(source, target):
+            if target.name == "memory.json":
+                raise OSError("simulated write failure")
+            return replace(source, target)
+
+        with patch.object(Path, "replace", fail_before_commit), self.assertRaises(OSError):
+            owner.persist_memory_folder()
+        self.assertEqual(list(owner.session_dir.iterdir()), [])
+        self.assertTrue(self.engine("项目甲").get_org_structure()["people"])
+        self.assertFalse(self.engine("项目乙").get_org_structure()["people"])
+        self.assertEqual(WorkplaceMemoryEngine.disk_sessions(self.root), {"项目甲": legacy})
+
+    def test_interrupted_manifest_after_clear_does_not_restore_legacy_memory(self):
+        self.save("项目甲").rename(self.root / "default_session")
+        empty = self.engine("项目甲", load=False)
+        replace = Path.replace
+
+        def fail_manifest(source, target):
+            if target.name == "manifest.json":
+                raise OSError("simulated manifest failure")
+            return replace(source, target)
+
+        with patch.object(Path, "replace", fail_manifest), self.assertRaises(OSError):
+            empty.persist_memory_folder()
+        self.assertFalse(self.engine("项目甲").get_org_structure()["people"])
+        self.assertEqual(WorkplaceMemoryEngine.disk_sessions(self.root), {"项目甲": empty.session_dir})
+
     def test_legacy_export_and_manifest_must_agree(self):
         legacy = self.root / "default_session"
         self.save("项目甲").rename(legacy)

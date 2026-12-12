@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 import time
 import uuid
 from collections import defaultdict
@@ -239,6 +240,14 @@ class WorkplaceMemoryEngine:
         self.session_dir.mkdir(parents=True, exist_ok=True)
         memory_data = self.export_memory()
         package_files = {
+            # Commit the authoritative export first. Before this succeeds a
+            # first save may still recover its legacy copy. After it succeeds
+            # even a cleared session must win over that copy.
+            "memory.json": memory_data,
+            "org_structure.json": memory_data.get("org_structure", {}),
+            "person_profiles.json": memory_data.get("person_profiles", {}),
+            "relationships.json": memory_data.get("relationships", {}),
+            "graph_snapshots.json": memory_data.get("graph_snapshots", []),
             "manifest.json": {
                 "schema_name": "workplace_migration_package",
                 "schema_version": CURRENT_MEMORY_SCHEMA_VERSION,
@@ -252,20 +261,22 @@ class WorkplaceMemoryEngine:
                     "graph_snapshots.json",
                 ],
             },
-            "memory.json": memory_data,
-            "org_structure.json": memory_data.get("org_structure", {}),
-            "person_profiles.json": memory_data.get("person_profiles", {}),
-            "relationships.json": memory_data.get("relationships", {}),
-            "graph_snapshots.json": memory_data.get("graph_snapshots", []),
         }
         for filename, payload in package_files.items():
             self._write_json_atomic(self.session_dir / filename, payload)
         return self.session_dir
 
     def _write_json_atomic(self, path: Path, payload: Any) -> None:
-        temp_path = path.with_suffix(path.suffix + ".tmp")
-        temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        temp_path.replace(path)
+        temp = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, delete=False
+        )
+        temp_path = Path(temp.name)
+        try:
+            with temp:
+                json.dump(payload, temp, ensure_ascii=False, indent=2)
+            temp_path.replace(path)
+        finally:
+            temp_path.unlink(missing_ok=True)
     
     def _init_docthinker_memory(self):
         """初始化 DocThinker 记忆核心"""
